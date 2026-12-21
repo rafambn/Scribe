@@ -15,6 +15,8 @@ import org.slf4j.LoggerFactory
 import org.slf4j.MDC
 import org.slf4j.Marker
 import org.slf4j.MarkerFactory
+import org.slf4j.event.DefaultLoggingEvent
+import org.slf4j.event.KeyValuePair
 import org.slf4j.event.Level
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.BeforeTest
@@ -140,6 +142,34 @@ class ScribeSLF4JTest {
             JsonArray(listOf(JsonPrimitive("CHECKOUT"), JsonPrimitive("PAYMENT"))),
             entry["markers"],
         )
+    }
+
+    @Test
+    fun `a captured call keeps its fields when the source event changes`() {
+        val backend = object : Slf4jScribe() {
+            lateinit var captured: ScribeLoggingCall
+
+            override fun handleNormalizedLoggingCall(call: ScribeLoggingCall) {
+                captured = call
+            }
+        }
+        val logger = NamedScribeLogger("SnapshotLogger", backend)
+        val marker = MarkerFactory.getMarker("CHECKOUT")
+        val args = arrayOf<Any>(42)
+        val event = object : DefaultLoggingEvent(Level.INFO, logger) {
+            override fun getArgumentArray() = args
+        }
+        event.addMarker(marker)
+        event.addKeyValue("attempt", 1)
+        logger.log(event)
+
+        event.addMarker(MarkerFactory.getMarker("PAYMENT"))
+        event.addKeyValue("retry", true)
+        args[0] = 99
+
+        assertEquals(listOf(marker), backend.captured.markers)
+        assertEquals(listOf(KeyValuePair("attempt", 1)), backend.captured.keyValuePairs)
+        assertEquals(42, backend.captured.arguments?.single())
     }
 
     @Test
