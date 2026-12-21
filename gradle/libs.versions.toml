@@ -1,15 +1,15 @@
 [versions]
-agp = "9.3.2"
-kotlin = "2.4.10"
-compose-multiplatform = "1.12.0"
+agp = "9.5.3"
+kotlin = "2.5.0"
+compose-multiplatform = "1.13.0"
 android-minSdk = "24"
 android-compileSdk = "37"
 vanniktechMavenPublish = "0.37.0"
-kotlinxSerialization = "1.11.0"
+kotlinxSerialization = "1.13.0"
 kotlinxCoroutines = "1.11.0"
-slf4j = "2.0.18"
-classgraph = "4.8.194"
-mockk = "1.14.11"
+slf4j = "2.0.20"
+classgraph = "5.0.3"
+mockk = "1.14.13"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }

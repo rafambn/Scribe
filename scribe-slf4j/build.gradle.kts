@@ -7,7 +7,7 @@ group = "com.rafambn"
 version = "0.8.0"
 
 kotlin {
-    jvmToolchain(11)
+    jvmToolchain(17)
 }
 
 dependencies {

@@ -18,10 +18,10 @@ version = "0.8.0"
 kotlin {
     jvm {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+            jvmTarget.set(JvmTarget.JVM_17)
         }
     }
-    jvmToolchain(11)
+    jvmToolchain(17)
 
     android {
         namespace = "com.rafambn.scribe"
@@ -34,7 +34,7 @@ kotlin {
         }
 
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+            jvmTarget.set(JvmTarget.JVM_17)
         }
     }
     js {
@@ -57,7 +57,6 @@ kotlin {
     iosSimulatorArm64()
     tvosArm64()
     tvosSimulatorArm64()
-    watchosArm32()
     watchosArm64()
     watchosDeviceArm64()
     watchosSimulatorArm64()

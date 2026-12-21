@@ -65,9 +65,6 @@ jobs:
           - name: tvosSimulatorArm64
             os: macos-latest
             task: :scribe:compileKotlinTvosSimulatorArm64
-          - name: watchosArm32
-            os: macos-latest
-            task: :scribe:compileKotlinWatchosArm32
           - name: watchosArm64
             os: macos-latest
             task: :scribe:compileKotlinWatchosArm64

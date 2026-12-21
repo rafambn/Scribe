@@ -44,12 +44,15 @@ class ScribeServiceProvider : SLF4JServiceProvider {
     override fun getRequestedApiVersion(): String = "2.0.99"
 
     private fun discoverScribe(): Slf4jScribe {
+        val loader = Thread.currentThread().contextClassLoader ?: javaClass.classLoader
         val backendClasses = ClassGraph()
+            .enableClassLoaders(loader)
+            .enableClassInfo()
             .enableAnnotationInfo()
             .scan()
             .use { scan ->
                 scan.getClassesWithAnnotation(ScribeBackend::class.java.name)
-                    .map { it.loadClass() }
+                    .map { Class.forName(it.name, false, loader) }
             }
 
         check(backendClasses.isNotEmpty()) {
