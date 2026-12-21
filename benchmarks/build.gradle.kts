@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm")
+    alias(libs.plugins.kotlinSerialization)
     application
 }
 
@@ -8,9 +9,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":scribe"))
-    implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.serialization.json)
+    implementation(project(":scribe-slf4j"))
 }
 
 application {

@@ -11,10 +11,10 @@ import java.nio.file.Files
 import kotlin.io.path.fileSize
 import kotlin.time.measureTime
 
-private const val FILE_ITERATIONS = 50_000
+internal const val FILE_ITERATIONS = 50_000
 private const val FILE_COROUTINES = 10
 
-internal suspend fun measureFileThroughput() {
+internal suspend fun measureFileThroughput(): BenchmarkResult {
     val file = Files.createTempFile("scribe-throughput", ".log")
     val writer = Files.newBufferedWriter(file)
     val json = Json { encodeDefaults = true }
@@ -47,10 +47,9 @@ internal suspend fun measureFileThroughput() {
         check(delivered == FILE_ITERATIONS.toLong()) {
             "Expected $FILE_ITERATIONS entries, delivered $delivered."
         }
-        printResults(
-            name = "Concurrent JSON file throughput",
-            iterations = FILE_ITERATIONS,
+        return BenchmarkResult(
             duration = duration,
+            delivered = delivered.toInt(),
             detail = "File size: ${file.fileSize() / 1_024} KiB",
         )
     } finally {

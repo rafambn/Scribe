@@ -4,24 +4,31 @@ import com.rafambn.scribe.Archivist
 import com.rafambn.scribe.Scribe
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlin.time.Duration
+import kotlin.time.DurationUnit
 
-internal fun benchmarkScribe(archivist: Archivist): Scribe = object : Scribe() {
+internal const val ITERATIONS = 100_000
+private const val WARMUPS = 2
+private const val RUNS = 5
+
+internal fun benchmarkScribe(archivist: Archivist, defaultBuffer: Boolean = false): Scribe = object : Scribe() {
     override val archivists = listOf(archivist)
-    override val bufferCapacity = Channel.UNLIMITED
-    override val bufferOverflow = BufferOverflow.SUSPEND
+    override val bufferCapacity = if (defaultBuffer) super.bufferCapacity else Channel.UNLIMITED
+    override val bufferOverflow = if (defaultBuffer) super.bufferOverflow else BufferOverflow.SUSPEND
 }.also { it.hire() }
 
-internal fun printResults(
+internal suspend fun benchmark(
     name: String,
-    iterations: Int,
-    duration: Duration,
-    detail: String? = null,
+    iterations: Int = ITERATIONS,
+    run: suspend () -> BenchmarkResult,
 ) {
-    val seconds = duration.inWholeMicroseconds / 1_000_000.0
-    val operationsPerSecond = iterations / seconds
-    println(name)
-    println("  Completed $iterations entries in $duration")
-    println("  Throughput: ${operationsPerSecond.toInt()} entries/second")
-    detail?.let { println("  $it") }
+    val samples = List(WARMUPS + RUNS) { run() }.drop(WARMUPS)
+    val median = samples.sortedBy { it.duration }[RUNS / 2]
+    val seconds = median.duration.toDouble(DurationUnit.SECONDS)
+    println("$name ($WARMUPS warmups, median run by duration out of $RUNS)")
+    println("  $iterations operations in ${median.duration}, ${(iterations / seconds).toLong()} ops/s")
+    median.delivered?.let { delivered ->
+        val rate = (delivered / seconds).toLong()
+        println("  $delivered delivered, ${iterations - delivered} dropped, $rate delivered/s")
+    }
+    median.detail?.let { println("  $it") }
 }

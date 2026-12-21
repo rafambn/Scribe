@@ -8,46 +8,32 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.time.measureTime
 
-private const val ITERATIONS = 100_000
-private const val COROUTINES = 10
+internal suspend fun measureInMemoryThroughput(producers: Int, defaultBuffer: Boolean) {
+    val buffer = if (defaultBuffer) "default" else "unlimited"
+    val mode = if (producers == 1) "Sequential" else "Concurrent ($producers producers)"
+    benchmark("$mode in-memory delivery, $buffer buffer") {
+        var delivered = 0
+        val scribe = benchmarkScribe(Archivist { delivered++ }, defaultBuffer)
 
-internal suspend fun measureSequentialThroughput() {
-    var delivered = 0
-    val scribe = benchmarkScribe(Archivist { delivered++ })
-
-    val duration = measureTime {
-        repeat(ITERATIONS) { index ->
-            val scroll = scribe.newScroll()
-            scroll["index"] = JsonPrimitive(index)
-            scroll.seal(scribe)
-        }
-        scribe.retire()
-    }
-
-    check(delivered == ITERATIONS) { "Expected $ITERATIONS entries, delivered $delivered." }
-    printResults("Sequential in-memory throughput", ITERATIONS, duration)
-}
-
-internal suspend fun measureConcurrentThroughput() {
-    var delivered = 0
-    val scribe = benchmarkScribe(Archivist { delivered++ })
-
-    val duration = measureTime {
-        coroutineScope {
-            repeat(COROUTINES) { coroutineIndex ->
-                launch(Dispatchers.Default) {
-                    repeat(ITERATIONS / COROUTINES) { index ->
-                        val scroll = scribe.newScroll()
-                        scroll["coroutine"] = JsonPrimitive(coroutineIndex)
-                        scroll["index"] = JsonPrimitive(index)
-                        scroll.seal(scribe)
+        val duration = measureTime {
+            coroutineScope {
+                repeat(producers) { producer ->
+                    launch(Dispatchers.Default) {
+                        for (index in producer until ITERATIONS step producers) {
+                            val scroll = scribe.newScroll()
+                            scroll["producer"] = JsonPrimitive(producer)
+                            scroll["index"] = JsonPrimitive(index)
+                            scroll.seal(scribe)
+                        }
                     }
                 }
             }
+            scribe.retire()
         }
-        scribe.retire()
-    }
 
-    check(delivered == ITERATIONS) { "Expected $ITERATIONS entries, delivered $delivered." }
-    printResults("Concurrent in-memory throughput", ITERATIONS, duration)
+        check(delivered in 1..ITERATIONS && (defaultBuffer || delivered == ITERATIONS)) {
+            "Delivered $delivered of $ITERATIONS entries with the $buffer buffer."
+        }
+        BenchmarkResult(duration, delivered)
+    }
 }
