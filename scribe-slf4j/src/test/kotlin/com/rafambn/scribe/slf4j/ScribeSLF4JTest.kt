@@ -234,7 +234,8 @@ class ScribeSLF4JTest {
     }
 
     @Test
-    fun `shutdown drain stops waiting after configured timeout`() = runBlocking {
+    fun `shutdown warns once when log delivery times out`() = runBlocking {
+        val warnings = mutableListOf<String>()
         val writeStarted = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
         val backend = object : Slf4jScribe() {
@@ -262,12 +263,32 @@ class ScribeSLF4JTest {
         )
         writeStarted.await()
 
-        withTimeout(1.seconds) {
-            assertFalse(backend.retireForShutdown())
+        try {
+            withTimeout(1.seconds) {
+                backend.retireForShutdown(warnings::add)
+            }
+        } finally {
+            releaseWrite.complete(Unit)
+            backend.retire()
         }
 
-        releaseWrite.complete(Unit)
-        backend.retire()
+        assertEquals(
+            "Scribe timed out after 50ms during JVM shutdown. Some logs may still be pending.",
+            warnings.single(),
+        )
+    }
+
+    @Test
+    fun `shutdown stays silent when pending logs are delivered`() = runBlocking {
+        var delivered = false
+        val backend = object : Slf4jScribe() {
+            override val archivists = listOf(Archivist { delivered = true })
+        }
+        backend.newScroll().seal(backend)
+
+        backend.retireForShutdown { error(it) }
+
+        assertTrue(delivered)
     }
 
     @Test

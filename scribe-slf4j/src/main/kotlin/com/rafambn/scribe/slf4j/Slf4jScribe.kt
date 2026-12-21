@@ -58,11 +58,10 @@ abstract class Slf4jScribe : Scribe() {
         scroll.seal(this)
     }
 
-    internal suspend fun retireForShutdown(): Boolean {
-        return withTimeoutOrNull(shutdownTimeout) {
-            retire()
-            true
-        } ?: false
+    internal suspend fun retireForShutdown(warn: (String) -> Unit = System.err::println) {
+        val timeout = shutdownTimeout
+        withTimeoutOrNull(timeout) { retire() }
+            ?: warn("Scribe timed out after $timeout during JVM shutdown. Some logs may still be pending.")
     }
 
     internal fun validateConfiguration() {
