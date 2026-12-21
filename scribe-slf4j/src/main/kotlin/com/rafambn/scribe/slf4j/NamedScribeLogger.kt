@@ -55,12 +55,15 @@ internal class NamedScribeLogger(
     }
 
     override fun log(event: LoggingEvent) {
+        val markers = event.markers.orEmpty()
+        if (markers.any { !isEnabled(event.level, it) }) return
+
         val parameters = NormalizedParameters.normalize(event)
         scribe.dispatch(
             ScribeLoggingCall(
                 loggerName = loggerName,
                 level = event.level,
-                markers = event.markers.orEmpty(),
+                markers = markers,
                 keyValuePairs = event.keyValuePairs.orEmpty(),
                 messagePattern = parameters.message,
                 arguments = parameters.arguments,

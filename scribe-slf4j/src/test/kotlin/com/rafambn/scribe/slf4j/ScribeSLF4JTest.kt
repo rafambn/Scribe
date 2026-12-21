@@ -143,6 +143,30 @@ class ScribeSLF4JTest {
     }
 
     @Test
+    fun `fluent logging rejects an event if any marker is disabled`() {
+        val messages = mutableListOf<String>()
+        val backend = object : Slf4jScribe() {
+            override fun isEnabled(loggerName: String, level: Level, marker: Marker?) =
+                marker?.name != "FILTERED"
+
+            override fun handleNormalizedLoggingCall(call: ScribeLoggingCall) {
+                messages.add(call.messagePattern.orEmpty())
+            }
+        }
+        val logger = NamedScribeLogger("MarkerLogger", backend)
+        val allowed = MarkerFactory.getMarker("ALLOWED")
+        val filtered = MarkerFactory.getMarker("FILTERED")
+
+        logger.atInfo().addMarker(filtered).log("blocked")
+        logger.atInfo().addMarker(allowed).addMarker(filtered).log("blocked last")
+        logger.atInfo().addMarker(filtered).addMarker(allowed).log("blocked first")
+        logger.atInfo().addMarker(allowed).log("allowed")
+        logger.atInfo().log("unmarked")
+
+        assertEquals(listOf("allowed", "unmarked"), messages)
+    }
+
+    @Test
     fun `fluent logging extracts a trailing exception`() = runBlocking {
         val logger = LoggerFactory.getLogger("FluentLogger")
         val cause = IllegalStateException("payment failed")
