@@ -7,8 +7,19 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class ScribeDataSerializationTest {
+    @Test
+    fun set_preserves_existing_json_element() {
+        val scroll: Scroll = mutableMapOf()
+        val metadata = JsonObject(mapOf("attempt" to JsonPrimitive(2)))
+
+        scroll["metadata"] = metadata
+
+        assertSame(metadata, scroll["metadata"])
+    }
+
     @Test
     fun set_stores_serializable_object_value() {
         runSuspend {

@@ -12,7 +12,7 @@ typealias Scroll = MutableMap<String, JsonElement>
 
 /** Encodes [value] as JSON before storing it in this scroll. */
 inline operator fun <reified T> Scroll.set(key: String, value: T) {
-    put(key, Json.encodeToJsonElement(value))
+    put(key, if (value is JsonElement) value else Json.encodeToJsonElement(value))
 }
 
 /** Immutable structured log emitted when a [Scroll] is sealed. */
