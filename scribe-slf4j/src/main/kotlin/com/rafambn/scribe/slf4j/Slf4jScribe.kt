@@ -24,7 +24,7 @@ abstract class Slf4jScribe : Scribe() {
 
     /** Converts a normalized SLF4J call into a scroll owned by this Scribe. */
     open fun handleNormalizedLoggingCall(call: ScribeLoggingCall) {
-        val message = MessageFormatter.arrayFormat(call.messagePattern, call.arguments).message
+        val message = MessageFormatter.basicArrayFormat(call.messagePattern, call.arguments)
         val scroll = newScroll()
 
         scroll["level"] = JsonPrimitive(call.level.name)

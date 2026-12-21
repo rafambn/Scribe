@@ -143,6 +143,33 @@ class ScribeSLF4JTest {
     }
 
     @Test
+    fun `fluent logging extracts a trailing exception`() = runBlocking {
+        val logger = LoggerFactory.getLogger("FluentLogger")
+        val cause = IllegalStateException("payment failed")
+
+        logger.atError().log("Order {} failed", 42, cause)
+        awaitCapturedEntries(1)
+
+        val entry = TestScribeBackend.captured.single()
+        assertEquals(JsonPrimitive("Order 42 failed"), entry["message"])
+        assertEquals(JsonPrimitive(cause.stackTraceToString()), entry["exception"])
+    }
+
+    @Test
+    fun `fluent logging keeps a throwable argument when the cause is explicit`() = runBlocking {
+        val logger = LoggerFactory.getLogger("FluentLogger")
+        val cause = IllegalStateException("payment failed")
+        val detail = IllegalArgumentException("invalid amount")
+
+        logger.atError().setCause(cause).log("Rejected: {}", detail)
+        awaitCapturedEntries(1)
+
+        val entry = TestScribeBackend.captured.single()
+        assertEquals(JsonPrimitive("Rejected: $detail"), entry["message"])
+        assertEquals(JsonPrimitive(cause.stackTraceToString()), entry["exception"])
+    }
+
+    @Test
     fun `null message remains structured json null`() = runBlocking {
         val logger = LoggerFactory.getLogger("NullMessageLogger")
 

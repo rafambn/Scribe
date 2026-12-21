@@ -5,6 +5,7 @@ import org.slf4j.Marker
 import org.slf4j.event.LoggingEvent
 import org.slf4j.event.Level
 import org.slf4j.helpers.AbstractLogger
+import org.slf4j.helpers.NormalizedParameters
 import org.slf4j.spi.LoggingEventAware
 
 /** Lightweight SLF4J adapter that preserves the name requested from LoggerFactory. */
@@ -54,15 +55,16 @@ internal class NamedScribeLogger(
     }
 
     override fun log(event: LoggingEvent) {
+        val parameters = NormalizedParameters.normalize(event)
         scribe.dispatch(
             ScribeLoggingCall(
                 loggerName = loggerName,
                 level = event.level,
                 markers = event.markers.orEmpty(),
                 keyValuePairs = event.keyValuePairs.orEmpty(),
-                messagePattern = event.message,
-                arguments = event.argumentArray,
-                throwable = event.throwable,
+                messagePattern = parameters.message,
+                arguments = parameters.arguments,
+                throwable = parameters.throwable,
                 mdc = MDC.getCopyOfContextMap()?.toMap().orEmpty(),
             ),
         )
