@@ -1,7 +1,9 @@
 package com.rafambn.scribe.slf4j
 
 import com.rafambn.scribe.Scribe
+import com.rafambn.scribe.ScribeError
 import com.rafambn.scribe.seal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -18,6 +20,8 @@ abstract class Slf4jScribe : Scribe() {
 
     /** Maximum time the JVM shutdown hook waits for accepted entries to drain. */
     protected open val shutdownTimeout: Duration = 5.seconds
+
+    override val onError: ((ScribeError) -> Unit)? = { System.err.println(it) }
 
     /** Returns whether a call should be accepted before a scroll is allocated. */
     open fun isEnabled(loggerName: String, level: Level, marker: Marker?): Boolean = true
@@ -45,7 +49,15 @@ abstract class Slf4jScribe : Scribe() {
         call.keyValuePairs.forEach { pair ->
             val key = pair.key ?: return@forEach
             if (key !in RESERVED_FIELDS && !scroll.containsKey(key)) {
-                scroll[key] = pair.value.toJsonElement()
+                try {
+                    scroll[key] = pair.value.toJsonElement()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    scroll[key] = JsonPrimitive("!SERIALIZATION_ERROR")
+                    val scrollId = (scroll["scroll_id"] as? JsonPrimitive)?.content
+                    reportError(ScribeError.SerializationFailed(scrollId, key, error.message ?: error.toString()))
+                }
             }
         }
 
@@ -58,10 +70,11 @@ abstract class Slf4jScribe : Scribe() {
         scroll.seal(this)
     }
 
-    internal suspend fun retireForShutdown(warn: (String) -> Unit = System.err::println) {
+    internal suspend fun retireForShutdown() {
         val timeout = shutdownTimeout
-        withTimeoutOrNull(timeout) { retire() }
-            ?: warn("Scribe timed out after $timeout during JVM shutdown. Some logs may still be pending.")
+        if (withTimeoutOrNull(timeout) { retire() } == null) {
+            reportError(ScribeError.ShutdownTimeout(timeout))
+        }
     }
 
     internal fun validateConfiguration() {
@@ -88,6 +101,10 @@ private fun Any?.toJsonElement(): JsonElement = when (this) {
     null -> JsonNull
     is JsonElement -> this
     is Boolean -> JsonPrimitive(this)
-    is Number -> JsonPrimitive(this)
+    is Number -> {
+        require(this !is Double || isFinite()) { "$this is not a finite number." }
+        require(this !is Float || isFinite()) { "$this is not a finite number." }
+        JsonPrimitive(this)
+    }
     else -> JsonPrimitive(toString())
 }

@@ -1,6 +1,5 @@
 package com.rafambn.scribe
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -297,80 +296,6 @@ class ScribeDeliveryRetireTest {
 
             scribe.newScroll(id = "retire-2").seal(scribe)
             withTimeout(2_000.milliseconds) { retired.await() }
-        }
-    }
-
-    @Test
-    fun onArchivistError_is_called_and_other_archivists_continue() {
-        runSuspend {
-            val events = mutableListOf<Entry>()
-            val errors = mutableListOf<Throwable>()
-            val failureReported = CompletableDeferred<Unit>()
-            val failingArchivist = Archivist { throw IllegalStateException("boom") }
-            val recordingArchivist = RecordingShelf()
-            val scribe = scribeWithArchivists(
-                shelves = listOf(failingArchivist, recordingArchivist),
-                onArchivist = { _, entry, error ->
-                    events += entry
-                    errors += error
-                    failureReported.complete(Unit)
-                },
-            )
-
-            scribe.newScroll(id = "error-1").seal(scribe)
-            recordingArchivist.awaitEvents(1)
-            failureReported.await()
-            scribe.retire()
-
-            assertEquals(1, recordingArchivist.events.size)
-            assertEquals(1, events.size)
-            assertEquals(1, errors.size)
-            val failedEntry = events.single()
-            assertEquals("error-1", failedEntry["scroll_id"]?.jsonPrimitive?.content)
-            assertEquals("boom", errors.single().message)
-        }
-    }
-
-    @Test
-    fun onArchivistError_callback_failure_does_not_stop_delivery() {
-        runSuspend {
-            val failingArchivist = Archivist { throw IllegalStateException("boom") }
-            val recordingArchivist = RecordingShelf()
-            val scribe = scribeWithArchivists(
-                shelves = listOf(failingArchivist, recordingArchivist),
-                onArchivist = { _, _, _ ->
-                    throw IllegalStateException("callback-failed")
-                },
-            )
-
-            scribe.newScroll(id = "first").seal(scribe)
-            scribe.newScroll(id = "second").seal(scribe)
-            recordingArchivist.awaitEvents(2)
-            scribe.retire()
-
-            assertEquals(2, recordingArchivist.events.size)
-        }
-    }
-
-    @Test
-    fun archivist_cancellation_is_not_reported_to_onArchivist() {
-        runSuspend {
-            val reportedErrors = mutableListOf<Throwable>()
-            val cancelingArchivist = Archivist { throw CancellationException("cancel-delivery") }
-            val scribe = scribeWithArchivists(
-                shelves = listOf(cancelingArchivist),
-                bufferCapacity = 16,
-                bufferOverflow = BufferOverflow.SUSPEND,
-                onArchivist = { _, _, error ->
-                    reportedErrors += error
-                },
-            )
-
-            scribe.newScroll(id = "cancellation-probe").seal(scribe)
-            delay(50.milliseconds)
-            scribe.retire()
-
-            assertTrue(reportedErrors.isEmpty())
         }
     }
 }

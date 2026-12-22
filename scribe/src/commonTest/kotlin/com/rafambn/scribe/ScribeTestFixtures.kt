@@ -18,10 +18,10 @@ internal fun scribeWithScrollShelves(
     imprint: Map<String, JsonElement> = emptyMap(),
     bufferCapacity: Int = 256,
     bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST,
-    onArchivist: (archivist: Archivist, entry: Entry, error: Throwable) -> Unit = { _, _, _ -> },
     margins: Margin? = null,
     startProcessing: Boolean = true,
     onIgnition: ((Throwable) -> Unit)? = null,
+    onError: ((ScribeError) -> Unit)? = null,
 ): Scribe {
     val configuredShelves = shelves.toList()
     val configuredImprint = imprint
@@ -29,14 +29,15 @@ internal fun scribeWithScrollShelves(
     val configuredBufferCapacity = bufferCapacity
     val configuredBufferOverflow = bufferOverflow
     val configuredOnIgnition = onIgnition
+    val configuredOnError = onError
     return object : Scribe() {
         override val archivists: List<Archivist> = configuredShelves
         override val bufferCapacity: Int = configuredBufferCapacity
         override val bufferOverflow: BufferOverflow = configuredBufferOverflow
-        override val onArchiveFailure = onArchivist
         override val imprint: Map<String, JsonElement> = configuredImprint
         override val margins: Margin? = configuredMargins
         override val onIgnition: ((Throwable) -> Unit)? = configuredOnIgnition
+        override val onError: ((ScribeError) -> Unit)? = configuredOnError
     }.also {
         if (startProcessing) it.hire()
     }
@@ -48,7 +49,6 @@ internal fun scribeWithArchivists(
     margins: Margin? = null,
     bufferCapacity: Int = 256,
     bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST,
-    onArchivist: (archivist: Archivist, entry: Entry, error: Throwable) -> Unit = { _, _, _ -> },
     startProcessing: Boolean = true,
     onIgnition: ((Throwable) -> Unit)? = null,
 ): Scribe {
@@ -62,7 +62,6 @@ internal fun scribeWithArchivists(
         override val archivists: List<Archivist> = configuredShelves
         override val bufferCapacity: Int = configuredBufferCapacity
         override val bufferOverflow: BufferOverflow = configuredBufferOverflow
-        override val onArchiveFailure = onArchivist
         override val imprint: Map<String, JsonElement> = configuredImprint
         override val margins: Margin? = configuredMargins
         override val onIgnition: ((Throwable) -> Unit)? = configuredOnIgnition

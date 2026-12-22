@@ -9,7 +9,6 @@ but never own or close the underlying `Channel`:
 object CheckoutScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
     override val archivists = listOf(Archivist { entry -> println(entry) })
 }
 ```
@@ -35,15 +34,16 @@ CheckoutScribe.closeIntake()
 CheckoutScribe.openIntake()
 ```
 
-Archivist failure handling is configured by the implementation's `onArchiveFailure` property.
-Calling `hire()`
-while processing is active has no effect. `dismiss()` is reversible, returns immediately, and does
+Calling `hire()` while processing is active has no effect. `dismiss()` is reversible, returns immediately, and does
 not close intake. An entry already received by the worker may finish or remain held at the pause
 gate; all other entries stay in the private buffer until the next `hire()`.
 
 Archivists process each entry concurrently. The processor waits for every archivist to finish
 before consuming the next entry, preserving entry order for each archivist while preventing one
 archivist from delaying the start of its peers.
+
+If a write fails, [`onError`](api-concepts.md#internal-errors) receives an `ArchiveFailed` with the
+archivist, entry and cause. Other archivists continue processing the entry.
 
 ## Emission
 
@@ -93,5 +93,4 @@ uncaught exceptions from promoted unhandled rejections, without replacing Node's
 path. A rejection is visible there only when the host's current `--unhandled-rejections` policy
 promotes it. wasmWasi has no portable global hook, so a non-null `onIgnition` makes `hire()` fail with
 an unsupported-operation message; normal logging works when it is null. Fatal delivery is best effort
-and does not wait for the asynchronous Scribe buffer to drain. Archivist failures are handled
-separately by the implementation's `onArchiveFailure` property.
+and does not wait for the asynchronous Scribe buffer to drain.

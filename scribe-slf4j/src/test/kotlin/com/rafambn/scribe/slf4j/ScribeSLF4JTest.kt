@@ -2,6 +2,7 @@ package com.rafambn.scribe.slf4j
 
 import com.rafambn.scribe.Archivist
 import com.rafambn.scribe.Entry
+import com.rafambn.scribe.ScribeError
 import com.rafambn.scribe.seal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
@@ -23,6 +24,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -30,11 +33,12 @@ import kotlin.time.Duration.Companion.seconds
 @ScribeBackend
 internal object TestScribeBackend : Slf4jScribe() {
     val captured = CopyOnWriteArrayList<Entry>()
+    val errors = CopyOnWriteArrayList<ScribeError>()
 
+    override val onError = { error: ScribeError -> errors += error }
     override val archivists = listOf(Archivist { entry -> captured.add(entry) })
     override val bufferCapacity: Int = 256
     override val bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
 
     override fun isEnabled(loggerName: String, level: Level, marker: Marker?): Boolean {
         return if (loggerName == "CustomLogger") {
@@ -67,6 +71,7 @@ class ScribeSLF4JTest {
     fun resetCapturedEntries() {
         MDC.clear()
         TestScribeBackend.captured.clear()
+        TestScribeBackend.errors.clear()
         TestScribeBackend.hire()
     }
 
@@ -77,7 +82,6 @@ class ScribeSLF4JTest {
             override val archivists = listOf(Archivist { entry -> captured.add(entry) })
             override val bufferCapacity: Int = 256
             override val bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST
-            override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
         }
 
         backend.dispatch(
@@ -142,6 +146,30 @@ class ScribeSLF4JTest {
             JsonArray(listOf(JsonPrimitive("CHECKOUT"), JsonPrimitive("PAYMENT"))),
             entry["markers"],
         )
+    }
+
+    @Test
+    fun `fluent logging isolates failures in key values`() = runBlocking {
+        val failure = IllegalStateException("sensitive value")
+        val broken = object {
+            override fun toString(): String = throw failure
+        }
+
+        LoggerFactory.getLogger("FluentLogger").atInfo()
+            .addKeyValue("broken", broken)
+            .addKeyValue("amount", Double.NaN)
+            .addKeyValue("attempt", 2)
+            .log("Order accepted")
+        awaitCapturedEntries(1)
+
+        val entry = TestScribeBackend.captured.single()
+        assertEquals(JsonPrimitive("!SERIALIZATION_ERROR"), entry["broken"])
+        assertEquals(JsonPrimitive("!SERIALIZATION_ERROR"), entry["amount"])
+        assertEquals(JsonPrimitive(2), entry["attempt"])
+        val failures = TestScribeBackend.errors.map { assertIs<ScribeError.SerializationFailed>(it) }
+        assertEquals(listOf("broken", "amount"), failures.map { it.field })
+        assertEquals(listOf("sensitive value", "NaN is not a finite number."), failures.map { it.message })
+        assertEquals(entry["scroll_id"], JsonPrimitive(failures.first().scrollId))
     }
 
     @Test
@@ -235,7 +263,7 @@ class ScribeSLF4JTest {
 
     @Test
     fun `shutdown warns once when log delivery times out`() = runBlocking {
-        val warnings = mutableListOf<String>()
+        val errors = mutableListOf<ScribeError>()
         val writeStarted = CompletableDeferred<Unit>()
         val releaseWrite = CompletableDeferred<Unit>()
         val backend = object : Slf4jScribe() {
@@ -246,6 +274,7 @@ class ScribeSLF4JTest {
                 },
             )
             override val shutdownTimeout = 50.milliseconds
+            override val onError = { error: ScribeError -> errors += error }
         }
 
         backend.hire()
@@ -265,30 +294,31 @@ class ScribeSLF4JTest {
 
         try {
             withTimeout(1.seconds) {
-                backend.retireForShutdown(warnings::add)
+                backend.retireForShutdown()
             }
         } finally {
             releaseWrite.complete(Unit)
             backend.retire()
         }
 
-        assertEquals(
-            "Scribe timed out after 50ms during JVM shutdown. Some logs may still be pending.",
-            warnings.single(),
-        )
+        val warning = assertIs<ScribeError.ShutdownTimeout>(errors.single())
+        assertEquals(50.milliseconds, warning.timeout)
     }
 
     @Test
     fun `shutdown stays silent when pending logs are delivered`() = runBlocking {
+        val errors = mutableListOf<ScribeError>()
         var delivered = false
         val backend = object : Slf4jScribe() {
             override val archivists = listOf(Archivist { delivered = true })
+            override val onError = { error: ScribeError -> errors += error }
         }
         backend.newScroll().seal(backend)
 
-        backend.retireForShutdown { error(it) }
+        backend.retireForShutdown()
 
         assertTrue(delivered)
+        assertTrue(errors.isEmpty())
     }
 
     @Test

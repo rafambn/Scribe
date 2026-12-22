@@ -1,0 +1,171 @@
+package com.rafambn.scribe
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class ScribeErrorTest {
+    private val marker = JsonPrimitive("!SERIALIZATION_ERROR")
+    private val errors = mutableListOf<ScribeError>()
+
+    @Test
+    fun invalid_fields_are_marked_and_reported_without_losing_the_event() = runSuspend {
+        val shelf = RecordingShelf()
+        val scribe = scribeWithScrollShelves(shelf, onError = { errors += it })
+        val scroll = scribe.newScroll("order-42")
+        val unsupported: Any = "sensitive value"
+
+        scroll["amount"] = Double.NaN
+        scroll["metadata"] = unsupported
+        scroll["attempt"] = 2
+        scroll.seal(scribe)
+        scribe.retire()
+
+        val event = shelf.events.single()
+        assertEquals(marker, event["amount"])
+        assertEquals(marker, event["metadata"])
+        assertEquals(JsonPrimitive(2), event["attempt"])
+        val failures = errors.map { assertIs<ScribeError.SerializationFailed>(it) }
+        assertEquals(listOf("amount", "metadata"), failures.map { it.field })
+        assertTrue(failures.all { it.scrollId == "order-42" })
+        assertTrue(failures.first().message.contains("NaN"))
+        assertEquals(setOf("scroll_id", "amount", "metadata", "attempt"), event.keys)
+    }
+
+    @Test
+    fun errors_reach_the_scribe_that_delivers_the_entry() = runSuspend {
+        val failure = IllegalStateException("sensitive exception")
+        val failing = Archivist { throw failure }
+        val shelf = RecordingShelf()
+        val sourceErrors = mutableListOf<ScribeError>()
+        val source = scribeWithScrollShelves(RecordingShelf(), onError = { sourceErrors += it })
+        val scribe = scribeWithScrollShelves(failing, shelf, onError = { errors += it })
+        val scroll = source.newScroll()
+        scroll["data"] = "sensitive value"
+        scroll["amount"] = Double.NaN
+        val entry = scroll.seal(scribe)
+        source.retire()
+        scribe.retire()
+
+        assertTrue(sourceErrors.isEmpty())
+        assertSame(entry, shelf.events.single())
+        assertEquals(2, errors.size)
+        assertIs<ScribeError.SerializationFailed>(errors.first())
+        val error = assertIs<ScribeError.ArchiveFailed>(errors.last())
+        assertSame(failing, error.archivist)
+        assertSame(entry, error.entry)
+        assertSame(failure, error.cause)
+        assertFalse(error.toString().contains("sensitive"))
+    }
+
+    @Test
+    fun a_failing_error_handler_does_not_stop_logging() = runSuspend {
+        val shelf = RecordingShelf()
+        val scribe = scribeWithScrollShelves(
+            Archivist { error("write failed") },
+            shelf,
+            onError = {
+                errors += it
+                error("handler failed")
+            },
+        )
+
+        val scroll = scribe.newScroll("first")
+        scroll["amount"] = Double.NaN
+        val first = scroll.seal(scribe)
+        val second = scribe.newScroll("second").seal(scribe)
+        scribe.retire()
+
+        assertEquals(listOf(first, second), shelf.events)
+        assertEquals(3, errors.size)
+    }
+
+    @Test
+    fun fields_are_marked_without_a_handler() {
+        val silent = object : Scribe() {
+            override val onError = null
+        }
+        val scroll: Scroll = mutableMapOf()
+        scroll["amount"] = Double.NaN
+        assertEquals(mapOf("amount" to marker), scroll.seal(silent))
+    }
+
+    @Test
+    fun cancellation_is_propagated_instead_of_reported() = runSuspend {
+        val scribe = scribeWithScrollShelves(
+            Archivist { throw CancellationException("cancelled") },
+            onError = { errors += it },
+        )
+        val cancelled: List<Int> = object : AbstractList<Int>() {
+            override val size = 1
+            override fun get(index: Int): Int = throw CancellationException("cancelled")
+        }
+
+        val scroll = scribe.newScroll()
+        assertFailsWith<CancellationException> { scroll["amount"] = cancelled }
+        scroll.seal(scribe)
+        scribe.retire()
+
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun replaced_fields_and_misuse_of_the_reserved_field_are_not_reported() = runSuspend {
+        val scribe = scribeWithScrollShelves(RecordingShelf(), onError = { errors += it })
+        val source: Scroll = mutableMapOf()
+        source["total"] = Double.NaN
+        val replaced: Scroll = mutableMapOf("total" to JsonPrimitive(10))
+        replaced.extend(source)
+        replaced["amount"] = Double.NaN
+        replaced["amount"] = 1
+        val misused: Scroll = mutableMapOf(SERIALIZATION_ERRORS_KEY to JsonObject(mapOf("a" to JsonObject(emptyMap()))))
+
+        assertEquals(mapOf("total" to JsonPrimitive(10), "amount" to JsonPrimitive(1)), replaced.seal(scribe))
+        assertTrue(misused.seal(scribe).isEmpty())
+        scribe.retire()
+
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun errors_from_combined_scrolls_are_reported_and_removed_from_the_entry() = runSuspend {
+        val scribe = scribeWithScrollShelves(RecordingShelf(), onError = { errors += it })
+        val shared: Scroll = mutableMapOf()
+        shared["total"] = Double.NaN
+        val nested: Scroll = mutableMapOf()
+        nested["amount"] = Double.NaN
+        val scroll = scribe.newScroll().extend(shared)
+        scroll["price"] = Double.NaN
+
+        val entry = scroll.append("payment", nested).seal(scribe)
+        scribe.retire()
+
+        assertEquals(setOf("scroll_id", "price", "total", "payment"), entry.keys)
+        assertEquals(JsonObject(mapOf("amount" to marker)), entry["payment"])
+        assertEquals(
+            listOf("total", "price", "payment.amount"),
+            errors.map { assertIs<ScribeError.SerializationFailed>(it).field },
+        )
+    }
+
+    @Test
+    fun printed_errors_omit_missing_names() {
+        val serialization = ScribeError.SerializationFailed(null, "amount", "invalid")
+        val archive = ScribeError.ArchiveFailed(Archivist { }, emptyMap(), IllegalStateException())
+        val named = ScribeError.ArchiveFailed(RecordingShelf(), emptyMap(), IllegalStateException())
+
+        assertEquals("Scribe could not serialize field \"amount\": invalid", serialization.toString())
+        assertFalse(archive.toString().contains("null"))
+        assertEquals(
+            "Scribe archivist RecordingShelf failed to write an entry: IllegalStateException",
+            named.toString(),
+        )
+    }
+}

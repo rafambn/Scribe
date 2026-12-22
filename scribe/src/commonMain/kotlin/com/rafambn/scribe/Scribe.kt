@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
@@ -31,7 +32,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * object AppScribe : Scribe() {
  *     override val bufferCapacity = 256
  *     override val bufferOverflow = BufferOverflow.DROP_OLDEST
- *     override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
  *     override val archivists = listOf<Archivist>(Archivist { entry -> println(entry) })
  * }
  * ```
@@ -49,8 +49,13 @@ abstract class Scribe {
     /** Overflow behavior used when this instance's private buffer is full. */
     protected open val bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST
 
-    /** Callback invoked when an archivist fails to write an entry. */
-    protected open val onArchiveFailure: ((archivist: Archivist, entry: Entry, error: Throwable) -> Unit)? = null
+    /**
+     * Callback invoked when a field cannot be serialized, an archivist fails to write, or JVM shutdown times out.
+     *
+     * It runs on the thread that detected the failure. Avoid logging to this same instance from it,
+     * because a repeated failure would call it again.
+     */
+    protected open val onError: ((ScribeError) -> Unit)? = { println(it) }
 
     /**
      * Fields copied into every [Scroll] created by this instance.
@@ -237,6 +242,18 @@ abstract class Scribe {
         margins?.footer(scroll)
     }
 
+    internal fun reportSerializationErrors(scroll: Scroll) {
+        val errors = scroll.remove(SERIALIZATION_ERRORS_KEY) as? JsonObject ?: return
+        val scrollId = (scroll["scroll_id"] as? JsonPrimitive)?.content
+        errors.forEach { [field, message] ->
+            val value = scroll[field]
+            val replaced = value != null && value != SERIALIZATION_ERROR
+            if (message is JsonPrimitive && !replaced) {
+                reportError(ScribeError.SerializationFailed(scrollId, field, message.content))
+            }
+        }
+    }
+
     internal fun enqueue(entry: Entry): Boolean {
         if (!isIntakeOpen) return false
         return queue.trySend(entry).isSuccess
@@ -252,6 +269,15 @@ abstract class Scribe {
         }
     }
 
+    /** Delivers [error] to [onError], ignoring callback failures to keep logging alive. */
+    protected fun reportError(error: ScribeError) {
+        try {
+            onError?.invoke(error)
+        } catch (_: Throwable) {
+            return
+        }
+    }
+
     private suspend fun archive(
         configuredArchivists: List<Archivist>,
         entry: Entry,
@@ -263,11 +289,7 @@ abstract class Scribe {
                 } catch (_: CancellationException) {
                     currentCoroutineContext().ensureActive()
                 } catch (e: Throwable) {
-                    try {
-                        onArchiveFailure?.invoke(archivist, entry, e)
-                    } catch (_: Throwable) {
-                        // Ignore callback failures to keep delivery alive.
-                    }
+                    reportError(ScribeError.ArchiveFailed(archivist, entry, e))
                 }
             }
         }

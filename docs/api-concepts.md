@@ -38,7 +38,6 @@ Define runtime configuration with overridden properties:
 object CheckoutScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
     override val archivists: List<Archivist> = listOf(Archivist { entry -> println(entry) })
     override val imprint = mapOf("service" to JsonPrimitive("checkout"))
     override val margins = timingMargin
@@ -140,9 +139,6 @@ Configure private-buffer behavior when creating the `Scribe`.
 object CheckoutScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure = { archivist: Archivist, entry: Entry, error: Throwable ->
-        println("Archivist $archivist failed for $entry: $error")
-    }
     override val archivists = listOf(Archivist { entry -> println(entry) })
 }
 
@@ -152,6 +148,42 @@ CheckoutScribe.hire()
 The delivery coroutine is owned by the `Scribe` instance so it can remain alive while processing
 is paused and resume on a later `hire()`. The configuration properties have defaults; only
 `archivists` normally needs to be overridden for a minimal implementation.
+
+## Internal errors
+
+Override `onError` to receive failures that happen inside a `Scribe`:
+
+```kotlin
+object CheckoutScribe : Scribe() {
+    override val archivists = listOf(Archivist { entry -> println(entry) })
+    override val onError = { error: ScribeError ->
+        when (error) {
+            is ScribeError.SerializationFailed -> println("Could not encode ${error.field}")
+            is ScribeError.ArchiveFailed -> println("Write failed in ${error.archivist::class.simpleName}")
+            is ScribeError.ShutdownTimeout -> println("Still draining logs after ${error.timeout}")
+        }
+    }
+}
+```
+
+When a value cannot be encoded, the field is stored as `"!SERIALIZATION_ERROR"` and the rest of the
+event is kept. `Scroll.set` keeps the error message in a reserved field, `__scribe_serialization_errors`,
+until `seal(...)` removes it and reports one `SerializationFailed` per failed field. The reserved field
+never reaches an archivist. Fields that received a valid value before `seal(...)` are not reported, and
+a scroll that is never sealed reports nothing. SLF4J key-value failures are reported during the logging
+call.
+
+`ArchiveFailed` is reported once per failed write by the `Scribe` delivering the entry, which is the
+one passed to `seal(...)`. `ShutdownTimeout` is reported when the SLF4J shutdown hook stops waiting
+for pending logs.
+
+By default, `Scribe` prints the error to standard output and `Slf4jScribe` prints it to standard
+error. Serialization errors are printed with the exception message, which may quote the rejected
+value. Archivist failures are printed without the entry or the exception message, which remain
+available in `entry` and `cause`. Override `onError` with `null` to silence it; failed fields still receive the marker.
+
+The callback runs on the thread that detected the failure, so keep it short and thread-safe. Avoid
+logging to the same `Scribe` from it, because a repeated failure would call it again.
 
 ## Event Shapes
 
@@ -172,9 +204,6 @@ mapOf(
 object ApplicationScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure = { archivist: Archivist, entry: Entry, error: Throwable ->
-        println("Archivist $archivist failed for $entry: ${error.message}")
-    }
     override val archivists: List<Archivist> = listOf(Archivist { entry -> println(entry) })
     override val onIgnition: ((Throwable) -> Unit)? = { throwable ->
         println("Uncaught exception: ${throwable.message}")
@@ -194,5 +223,4 @@ its uncaught-exception monitor, distinguishing `uncaughtException` from
 change Node's normal termination behavior. An unhandled rejection reaches the
 monitor only when the host's current `--unhandled-rejections` policy promotes
 it. wasmWasi has no portable global hook, so `hire()` rejects a non-null
-`onIgnition` with an explicit unsupported-operation error. Archivist failures are reported by the
-`onArchiveFailure` property defined by the implementation.
+`onIgnition` with an explicit unsupported-operation error. Archivist failures go to `onError`.

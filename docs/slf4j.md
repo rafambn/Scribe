@@ -29,9 +29,6 @@ object AppScribe : Slf4jScribe() {
         Archivist { entry -> println(entry) },
     )
 
-    override val onArchiveFailure =
-        { _: Archivist, _: Entry, error: Throwable -> error.printStackTrace() }
-
     override fun isEnabled(
         loggerName: String,
         level: Level,
@@ -62,6 +59,9 @@ Calls made before `hire()` accumulate according to the backend's capacity and ov
 The provider registers a JVM shutdown hook that calls `retire()` and waits up to five seconds for
 accepted entries. Override `shutdownTimeout` on `AppScribe` to change that limit. You may also retire
 explicitly from your lifecycle owner; repeated calls await the same terminal retirement operation.
+
+Override [`onError`](api-concepts.md#internal-errors) on `AppScribe` to receive key-value conversion
+failures, archivist write failures and shutdown timeouts. They are printed to standard error by default.
 
 ## Default entry mapping
 

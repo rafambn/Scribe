@@ -129,7 +129,6 @@ Select exactly one application-wide backend with `@ScribeBackend`:
 object AppScribe : Slf4jScribe() {
     override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
     override val archivists = listOf(
         Archivist { entry -> println(entry) },
     )

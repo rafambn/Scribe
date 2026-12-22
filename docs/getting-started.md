@@ -91,14 +91,12 @@ application may supply a configured object to a component.
 object PaymentsScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
     override val archivists: List<Archivist> = listOf(Archivist { sendPaymentsRecord(it) })
 }
 
 object AnalyticsScribe : Scribe() {
     override val bufferCapacity = 256
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
-    override val onArchiveFailure: ((Archivist, Entry, Throwable) -> Unit)? = null
     override val archivists: List<Archivist> = listOf(Archivist { sendAnalyticsRecord(it) })
 }
 
@@ -141,5 +139,5 @@ val scrollArchivist = Archivist { scroll -> println(scroll) }
 ## What to Read Next
 
 - [API Concepts](api-concepts.md) for the core types and terminology
-- [Lifecycle and Delivery](lifecycle-and-delivery.md) for intake, processing, retirement, and archivist error callbacks
+- [Lifecycle and Delivery](lifecycle-and-delivery.md) for intake, processing, retirement, and archivist failures
 - [SLF4J Provider](slf4j.md) for using Scribe as a JVM SLF4J 2.x provider
