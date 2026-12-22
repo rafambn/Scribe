@@ -47,7 +47,9 @@ An archivist that is permanently slower than the logging rate still loses its ow
 buffer only absorbs bursts; send entries in groups from the archivist to raise its rate.
 
 If a write fails, [`onError`](api-concepts.md#internal-errors) receives an `ArchiveFailed` with the
-archivist, entry and cause. Other archivists are not affected.
+archivist, entry and cause. Other archivists are not affected. A timeout or any other cancellation raised by
+the archivist itself counts as a failed write, and the archivist keeps receiving the next entries. Coroutines
+started within the write must finish before the next entry is written.
 
 ## Emission
 
@@ -72,7 +74,7 @@ CheckoutScribe.retire()
 
 It closes intake and the private buffers, finishes the active archivist calls, drains all accepted
 entries, and releases the internally owned scope. Intake and processing cannot restart
-afterward.
+afterward, and `dismiss()` no longer has any effect.
 
 Concurrent or repeated callers wait for the same retirement operation. Cancelling one waiting
 caller does not cancel the drain, and a later `retire()` call can still await its completion.

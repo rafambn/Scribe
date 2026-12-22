@@ -181,10 +181,12 @@ abstract class Scribe {
     /**
      * Cooperatively pauses delivery, preserving queued entries.
      * Intake remains independently controlled by [openIntake] and [closeIntake]. Call [hire] to
-     * resume processing.
+     * resume processing. Has no effect once [retire] has started.
      */
     fun dismiss() {
+        if (retiring.load()) return
         processingEnabled.value = false
+        if (retiring.load()) processingEnabled.value = true
     }
 
     /**

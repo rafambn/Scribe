@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -76,12 +77,12 @@ internal class ArchivistQueue(
     }
 
     private suspend fun write(entry: Entry) {
-        try {
-            archivist.write(entry)
-        } catch (_: CancellationException) {
-            currentCoroutineContext().ensureActive()
+        val failure = try {
+            coroutineScope { runCatching { archivist.write(entry) }.exceptionOrNull() }
         } catch (e: Throwable) {
-            reportError(ScribeError.ArchiveFailed(archivist, entry, e))
-        }
+            e
+        } ?: return
+        if (failure is CancellationException) currentCoroutineContext().ensureActive()
+        reportError(ScribeError.ArchiveFailed(archivist, entry, failure))
     }
 }

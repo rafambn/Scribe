@@ -2,6 +2,7 @@ package com.rafambn.scribe
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -179,6 +180,26 @@ class ScribeDeliveryRetireTest {
             scribe.hire()
             shelf.awaitEvents(2)
             scribe.retire()
+            assertEquals(entries, shelf.events)
+        }
+    }
+
+    @Test
+    fun dismiss_does_not_interrupt_retirement() {
+        runSuspend {
+            val gate = CompletableDeferred<Unit>()
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val shelf = BlockingShelf(gate, firstWriteStarted)
+            val scribe = scribeWithScrollShelves(shelf)
+
+            val entries = List(3) { scribe.newScroll(id = "$it").seal(scribe) }
+            firstWriteStarted.await()
+            coroutineScope {
+                launch(start = CoroutineStart.UNDISPATCHED) { scribe.retire() }
+                scribe.dismiss()
+                gate.complete(Unit)
+            }
+
             assertEquals(entries, shelf.events)
         }
     }

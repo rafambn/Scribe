@@ -1,8 +1,13 @@
 package com.rafambn.scribe
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -12,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class ScribeErrorTest {
     private val marker = JsonPrimitive("!SERIALIZATION_ERROR")
@@ -111,11 +117,8 @@ class ScribeErrorTest {
     }
 
     @Test
-    fun cancellation_is_propagated_instead_of_reported() = runSuspend {
-        val scribe = scribeWithScrollShelves(
-            Archivist { throw CancellationException("cancelled") },
-            onError = { errors += it },
-        )
+    fun cancellation_while_encoding_a_field_is_propagated_instead_of_reported() = runSuspend {
+        val scribe = scribeWithScrollShelves(RecordingShelf(), onError = { errors += it })
         val cancelled: List<Int> = object : AbstractList<Int>() {
             override val size = 1
             override fun get(index: Int): Int = throw CancellationException("cancelled")
@@ -127,6 +130,42 @@ class ScribeErrorTest {
         scribe.retire()
 
         assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun an_archivist_that_times_out_is_reported() = runSuspend {
+        val scribe = scribeWithScrollShelves(
+            Archivist { withTimeout(1.milliseconds) { awaitCancellation() } },
+            onError = { errors += it },
+        )
+
+        val entries = List(2) { scribe.newScroll().seal(scribe) }
+        scribe.retire()
+
+        val failures = errors.map { assertIs<ScribeError.ArchiveFailed>(it) }
+        assertEquals(entries, failures.map { it.entry })
+        assertTrue(failures.all { it.cause is TimeoutCancellationException })
+    }
+
+    @Test
+    fun an_archivist_that_cancels_its_own_coroutine_keeps_receiving_entries() = runSuspend {
+        val written = mutableListOf<Entry>()
+        val scribe = scribeWithScrollShelves(
+            Archivist { entry ->
+                if (entry["scroll_id"] == JsonPrimitive("0")) {
+                    currentCoroutineContext().cancel()
+                    awaitCancellation()
+                }
+                written += entry
+            },
+            onError = { errors += it },
+        )
+
+        val entries = List(3) { scribe.newScroll(id = "$it").seal(scribe) }
+        scribe.retire()
+
+        assertEquals(entries.drop(1), written)
+        assertSame(entries.first(), assertIs<ScribeError.ArchiveFailed>(errors.single()).entry)
     }
 
     @Test
