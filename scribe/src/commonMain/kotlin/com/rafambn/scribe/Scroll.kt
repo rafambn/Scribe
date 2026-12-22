@@ -24,13 +24,13 @@ inline operator fun <reified T> Scroll.set(key: String, value: T) {
         put(key, if (value is JsonElement) value else Json.encodeToJsonElement(value))
     } catch (error: CancellationException) {
         throw error
-    } catch (error: Exception) {
+    } catch (error: Throwable) {
         serializationFailed(key, error)
     }
 }
 
 @PublishedApi
-internal fun Scroll.serializationFailed(key: String, cause: Exception) {
+internal fun Scroll.serializationFailed(key: String, cause: Throwable) {
     put(key, SERIALIZATION_ERROR)
     addSerializationErrors(mapOf(key to JsonPrimitive(cause.message ?: cause.toString())))
 }

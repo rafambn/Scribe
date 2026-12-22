@@ -90,6 +90,17 @@ class ScribeErrorTest {
     }
 
     @Test
+    fun errors_that_are_not_exceptions_do_not_reach_the_caller() {
+        val broken: List<Int> = object : AbstractList<Int>() {
+            override val size = 1
+            override fun get(index: Int): Int = throw AssertionError("broken")
+        }
+        val scroll: Scroll = mutableMapOf()
+        scroll["items"] = broken
+        assertEquals(marker, scroll["items"])
+    }
+
+    @Test
     fun fields_are_marked_without_a_handler() {
         val silent = object : Scribe() {
             override val onError = null
