@@ -61,7 +61,7 @@ accepted entries. Override `shutdownTimeout` on `AppScribe` to change that limit
 explicitly from your lifecycle owner; repeated calls await the same terminal retirement operation.
 
 Override [`onError`](api-concepts.md#internal-errors) on `AppScribe` to receive key-value conversion
-failures, archivist write failures and shutdown timeouts. They are printed to standard error by default.
+failures, archivist write failures, entries lost to a full buffer and shutdown timeouts. They are printed to standard error by default.
 
 ## Default entry mapping
 

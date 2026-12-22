@@ -14,6 +14,7 @@ internal fun benchmarkScribe(archivist: Archivist, defaultBuffer: Boolean = fals
     override val archivists = listOf(archivist)
     override val bufferCapacity = if (defaultBuffer) super.bufferCapacity else Channel.UNLIMITED
     override val bufferOverflow = if (defaultBuffer) super.bufferOverflow else BufferOverflow.SUSPEND
+    override val onError = null
 }.also { it.hire() }
 
 internal suspend fun benchmark(

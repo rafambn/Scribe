@@ -30,13 +30,12 @@ class ScribeIgnitionRegistrationJvmTest {
             throw UnsupportedOperationException("registration failed")
         }
         val scribe = object : Scribe() {
-            override val archivists: List<Archivist>
+            override val archivists = listOf(Archivist {})
+            override val onIgnition: ((Throwable) -> Unit)
                 get() {
                     bothHiresStarted.countDown()
-                    return listOf(Archivist {})
+                    return {}
                 }
-
-            override val onIgnition: ((Throwable) -> Unit) = {}
         }
         val first = Thread {
             try {

@@ -89,13 +89,13 @@ application may supply a configured object to a component.
 
 ```kotlin
 object PaymentsScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists: List<Archivist> = listOf(Archivist { sendPaymentsRecord(it) })
 }
 
 object AnalyticsScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists: List<Archivist> = listOf(Archivist { sendAnalyticsRecord(it) })
 }

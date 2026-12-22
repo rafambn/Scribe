@@ -26,7 +26,7 @@ Scribe models logging with structured scroll events:
 that extend it. Each object owns:
 
 - zero or more configured archivists (at least one is required when `hire()` is called)
-- a private buffer with a capacity and overflow policy
+- one private buffer per archivist, sharing a capacity and overflow policy
 - an optional shared `imprint`
 - optional lifecycle hooks through `Margin`
 - optional uncaught exception wiring through `onIgnition` (the installed
@@ -36,7 +36,7 @@ Define runtime configuration with overridden properties:
 
 ```kotlin
 object CheckoutScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists: List<Archivist> = listOf(Archivist { entry -> println(entry) })
     override val imprint = mapOf("service" to JsonPrimitive("checkout"))
@@ -137,7 +137,7 @@ Configure private-buffer behavior when creating the `Scribe`.
 
 ```kotlin
 object CheckoutScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists = listOf(Archivist { entry -> println(entry) })
 }
@@ -160,6 +160,7 @@ object CheckoutScribe : Scribe() {
         when (error) {
             is ScribeError.SerializationFailed -> println("Could not encode ${error.field}")
             is ScribeError.ArchiveFailed -> println("Write failed in ${error.archivist::class.simpleName}")
+            is ScribeError.EntriesDropped -> println("Buffer full, ${error.count} entries lost")
             is ScribeError.ShutdownTimeout -> println("Still draining logs after ${error.timeout}")
         }
     }
@@ -174,15 +175,17 @@ a scroll that is never sealed reports nothing. SLF4J key-value failures are repo
 call.
 
 `ArchiveFailed` is reported once per failed write by the `Scribe` delivering the entry, which is the
-one passed to `seal(...)`. `ShutdownTimeout` is reported when the SLF4J shutdown hook stops waiting
+one passed to `seal(...)`. `EntriesDropped` is reported when the buffer of an archivist overflows. Losses are
+grouped per archivist: the first one starts a one-second window, then a single error carries the total.
+`retire()` reports any remaining count before it returns. `ShutdownTimeout` is reported when the SLF4J shutdown hook stops waiting
 for pending logs.
 
 By default, `Scribe` prints the error to standard output and `Slf4jScribe` prints it to standard
 error. Serialization errors are printed with the exception message, which may quote the rejected
-value. Archivist failures are printed without the entry or the exception message, which remain
+value. Write failures are printed without the entry or the exception message, which remain
 available in `entry` and `cause`. Override `onError` with `null` to silence it; failed fields still receive the marker.
 
-The callback runs on the thread that detected the failure, so keep it short and thread-safe. Avoid
+The callback may run on any thread, including the one that is logging, so keep it short and thread-safe. Avoid
 logging to the same `Scribe` from it, because a repeated failure would call it again.
 
 ## Event Shapes
@@ -202,7 +205,7 @@ mapOf(
 
 ```kotlin
 object ApplicationScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists: List<Archivist> = listOf(Archivist { entry -> println(entry) })
     override val onIgnition: ((Throwable) -> Unit)? = { throwable ->

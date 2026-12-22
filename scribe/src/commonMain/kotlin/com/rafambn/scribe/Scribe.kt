@@ -1,6 +1,5 @@
 package com.rafambn.scribe
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -9,12 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -30,7 +26,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *
  * ```
  * object AppScribe : Scribe() {
- *     override val bufferCapacity = 256
+ *     override val bufferCapacity = 1_024
  *     override val bufferOverflow = BufferOverflow.DROP_OLDEST
  *     override val archivists = listOf<Archivist>(Archivist { entry -> println(entry) })
  * }
@@ -40,19 +36,22 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 abstract class Scribe {
     /**
      * Archivists receiving structured logs emitted by this instance.
+     *
+     * Read once, on the first sealed entry or [hire], to give each archivist its own buffer.
      */
     protected open val archivists: List<Archivist> = emptyList()
 
-    /** Maximum number of entries retained by this instance's private buffer. */
-    protected open val bufferCapacity: Int = 256
+    /** Maximum number of entries waiting in the private buffer of each archivist. */
+    protected open val bufferCapacity: Int = 1_024
 
-    /** Overflow behavior used when this instance's private buffer is full. */
+    /** Overflow behavior used when the private buffer of an archivist is full. */
     protected open val bufferOverflow: BufferOverflow = BufferOverflow.DROP_OLDEST
 
     /**
-     * Callback invoked when a field cannot be serialized, an archivist fails to write, or JVM shutdown times out.
+     * Callback invoked when a field cannot be serialized, an archivist fails to write, a full buffer drops entries,
+     * or JVM shutdown times out.
      *
-     * It runs on the thread that detected the failure. Avoid logging to this same instance from it,
+     * It may run on any thread, including the one that is logging. Avoid logging to this same instance from it,
      * because a repeated failure would call it again.
      */
     protected open val onError: ((ScribeError) -> Unit)? = { println(it) }
@@ -76,11 +75,10 @@ abstract class Scribe {
      */
     protected open val onIgnition: ((Throwable) -> Unit)? = null
 
-    private val queue: Channel<Entry> by lazy {
-        Channel(
-            capacity = bufferCapacity,
-            onBufferOverflow = bufferOverflow,
-        )
+    private val queues: List<ArchivistQueue> by lazy {
+        archivists.map { archivist ->
+            ArchivistQueue(archivist, bufferCapacity, bufferOverflow, ownedScope, processingEnabled, ::reportError)
+        }
     }
     private val ownedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val intakeOpen = AtomicBoolean(true)
@@ -92,9 +90,8 @@ abstract class Scribe {
     private val processorJob: Job by lazy {
         ownedScope.launch {
             try {
-                for (entry in queue) {
-                    processingEnabled.first { it }
-                    archive(archivists, entry)
+                coroutineScope {
+                    queues.forEach { queue -> launch { queue.deliver() } }
                 }
             } finally {
                 processingEnabled.value = false
@@ -117,8 +114,7 @@ abstract class Scribe {
      * is already active has no effect. After [dismiss], this method resumes processing.
      */
     fun hire() {
-        val configuredArchivists = archivists
-        require(configuredArchivists.isNotEmpty()) { "At least one archivist is required." }
+        require(queues.isNotEmpty()) { "At least one archivist is required." }
         check(!retiring.load()) { "This Scribe has been retired." }
         val exceptionHandler = onIgnition
         if (exceptionHandler != null) {
@@ -205,12 +201,13 @@ abstract class Scribe {
             intakeOpen.store(false)
             removeIgnitionRegistration()
             processingEnabled.value = true
-            queue.close()
+            queues.forEach { it.close() }
 
             val processor = processorJob
             ownedScope.launch {
                 try {
                     processor.join()
+                    queues.forEach { it.reportDropped() }
                     retirementCompleted.complete(Unit)
                 } catch (error: Throwable) {
                     retirementCompleted.completeExceptionally(error)
@@ -254,9 +251,8 @@ abstract class Scribe {
         }
     }
 
-    internal fun enqueue(entry: Entry): Boolean {
-        if (!isIntakeOpen) return false
-        return queue.trySend(entry).isSuccess
+    internal fun enqueue(entry: Entry) {
+        if (isIntakeOpen) queues.forEach { it.offer(entry) }
     }
 
     private fun removeIgnitionRegistration() {
@@ -275,23 +271,6 @@ abstract class Scribe {
             onError?.invoke(error)
         } catch (_: Throwable) {
             return
-        }
-    }
-
-    private suspend fun archive(
-        configuredArchivists: List<Archivist>,
-        entry: Entry,
-    ) = coroutineScope {
-        configuredArchivists.forEach { archivist ->
-            launch {
-                try {
-                    archivist.write(entry)
-                } catch (_: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                } catch (e: Throwable) {
-                    reportError(ScribeError.ArchiveFailed(archivist, entry, e))
-                }
-            }
         }
     }
 }

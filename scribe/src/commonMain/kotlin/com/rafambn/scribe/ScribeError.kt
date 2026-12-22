@@ -26,6 +26,16 @@ sealed interface ScribeError {
         }
     }
 
+    class EntriesDropped(
+        val archivist: Archivist,
+        val count: Int,
+    ) : ScribeError {
+        override fun toString(): String {
+            val name = archivist::class.simpleName?.let { " $it" }.orEmpty()
+            return "Scribe archivist$name lost entries because its buffer was full: $count"
+        }
+    }
+
     class ShutdownTimeout(
         val timeout: Duration,
     ) : ScribeError {

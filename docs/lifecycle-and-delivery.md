@@ -2,19 +2,19 @@
 
 ## Private Buffer
 
-Each `Scribe` owns its delivery buffer. Callers configure its capacity and overflow policy,
-but never own or close the underlying `Channel`:
+Each `Scribe` owns one delivery buffer per archivist. Callers configure the capacity and overflow
+policy applied to each of them, but never own or close the underlying `Channel`:
 
 ```kotlin
 object CheckoutScribe : Scribe() {
-    override val bufferCapacity = 256
+    override val bufferCapacity = 1_024
     override val bufferOverflow = BufferOverflow.DROP_OLDEST
     override val archivists = listOf(Archivist { entry -> println(entry) })
 }
 ```
 
 Intake starts open and the job starts dismissed. Entries sealed before `hire()` remain in the
-buffer according to the configured overflow policy.
+buffers according to the configured overflow policy.
 
 ## Independent Controls
 
@@ -38,23 +38,27 @@ Calling `hire()` while processing is active has no effect. `dismiss()` is revers
 not close intake. An entry already received by the worker may finish or remain held at the pause
 gate; all other entries stay in the private buffer until the next `hire()`.
 
-Archivists process each entry concurrently. The processor waits for every archivist to finish
-before consuming the next entry, preserving entry order for each archivist while preventing one
-archivist from delaying the start of its peers.
+Each archivist consumes its own buffer in order, one entry at a time, and advances independently.
+A slow archivist does not delay its peers or make them lose entries, so archivists may be at
+different entries at the same moment. Each one takes up to 64 buffered entries at a time, which it
+holds in addition to `bufferCapacity`.
+
+An archivist that is permanently slower than the logging rate still loses its own entries. A larger
+buffer only absorbs bursts; send entries in groups from the archivist to raise its rate.
 
 If a write fails, [`onError`](api-concepts.md#internal-errors) receives an `ArchiveFailed` with the
-archivist, entry and cause. Other archivists continue processing the entry.
+archivist, entry and cause. Other archivists are not affected.
 
 ## Emission
 
 `seal(scribe)` applies the footer margin, snapshots the current `Scroll`, and attempts to place the
-resulting `Entry` in the private buffer. It is non-suspending and never blocks waiting for buffer
+resulting `Entry` in the private buffer of each archivist. It is non-suspending and never blocks waiting for buffer
 space. Entries rejected because intake is closed, the buffer is full with `SUSPEND`, or retirement
 has begun are not delivered. Prefer `DROP_OLDEST` or `DROP_LATEST` for synchronous logging.
 
 `seal(...)` always returns the created snapshot; its return value does not indicate whether the
-buffer accepted it. With `DROP_LATEST`, the channel can report a successful send while discarding
-the new entry according to that overflow policy.
+buffers accepted it. Entries lost to a full buffer are reported to
+[`onError`](api-concepts.md#internal-errors) as `EntriesDropped`, whatever the overflow policy.
 
 Multiple calls to `seal(...)` on the same `Scroll` intentionally create separate snapshots.
 
@@ -66,7 +70,7 @@ Multiple calls to `seal(...)` on the same `Scroll` intentionally create separate
 CheckoutScribe.retire()
 ```
 
-It closes intake and the private buffer, finishes the active archivist call, drains all accepted
+It closes intake and the private buffers, finishes the active archivist calls, drains all accepted
 entries, and releases the internally owned scope. Intake and processing cannot restart
 afterward.
 

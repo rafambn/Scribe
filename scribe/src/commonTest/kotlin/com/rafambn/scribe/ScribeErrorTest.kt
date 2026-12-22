@@ -1,6 +1,8 @@
 package com.rafambn.scribe
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -156,6 +158,48 @@ class ScribeErrorTest {
     }
 
     @Test
+    fun entries_lost_to_a_full_buffer_are_counted_for_every_policy() = runSuspend {
+        BufferOverflow.entries.forEach { policy ->
+            errors.clear()
+            val shelf = RecordingShelf()
+            val scribe = scribeWithScrollShelves(
+                shelf,
+                bufferCapacity = 2,
+                bufferOverflow = policy,
+                startProcessing = false,
+                onError = { errors += it },
+            )
+            val entries = List(5) { scribe.newScroll("$it").seal(scribe) }
+            scribe.retire()
+
+            val kept = if (policy == BufferOverflow.DROP_OLDEST) entries.takeLast(2) else entries.take(2)
+            assertEquals(kept, shelf.events, "$policy")
+            val error = assertIs<ScribeError.EntriesDropped>(errors.single())
+            assertSame(shelf, error.archivist)
+            assertEquals(3, error.count, "$policy")
+        }
+    }
+
+    @Test
+    fun lost_entries_are_reported_in_groups_while_delivery_is_paused() = runSuspend {
+        val reports = Channel<ScribeError>(Channel.UNLIMITED)
+        val scribe = scribeWithScrollShelves(
+            RecordingShelf(),
+            bufferCapacity = 1,
+            startProcessing = false,
+            onError = { reports.trySend(it) },
+        )
+
+        repeat(4) { scribe.newScroll().seal(scribe) }
+        assertEquals(3, assertIs<ScribeError.EntriesDropped>(reports.receive()).count)
+
+        repeat(2) { scribe.newScroll().seal(scribe) }
+        scribe.retire()
+        assertEquals(2, assertIs<ScribeError.EntriesDropped>(reports.tryReceive().getOrNull()).count)
+        assertTrue(reports.tryReceive().isFailure)
+    }
+
+    @Test
     fun printed_errors_omit_missing_names() {
         val serialization = ScribeError.SerializationFailed(null, "amount", "invalid")
         val archive = ScribeError.ArchiveFailed(Archivist { }, emptyMap(), IllegalStateException())
@@ -166,6 +210,10 @@ class ScribeErrorTest {
         assertEquals(
             "Scribe archivist RecordingShelf failed to write an entry: IllegalStateException",
             named.toString(),
+        )
+        assertEquals(
+            "Scribe archivist RecordingShelf lost entries because its buffer was full: 3",
+            ScribeError.EntriesDropped(RecordingShelf(), 3).toString(),
         )
     }
 }

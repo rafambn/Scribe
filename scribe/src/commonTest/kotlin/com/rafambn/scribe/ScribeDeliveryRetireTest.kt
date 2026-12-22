@@ -135,6 +135,55 @@ class ScribeDeliveryRetireTest {
     }
 
     @Test
+    fun slow_archivist_does_not_delay_or_drop_entries_of_its_peers() {
+        runSuspend {
+            val gate = CompletableDeferred<Unit>()
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val slow = BlockingShelf(gate, firstWriteStarted)
+            val fast = RecordingShelf()
+            val scribe = scribeWithScrollShelves(slow, fast, bufferCapacity = 1)
+
+            val first = scribe.newScroll(id = "0").seal(scribe)
+            firstWriteStarted.await()
+            fast.awaitEvents(1)
+            val others = List(5) { index ->
+                scribe.newScroll(id = "${index + 1}").seal(scribe).also { fast.awaitEvents(1) }
+            }
+            assertTrue(slow.events.isEmpty())
+
+            gate.complete(Unit)
+            scribe.retire()
+
+            assertEquals(listOf(first) + others, fast.events)
+            assertEquals(listOf(first, others.last()), slow.events)
+        }
+    }
+
+    @Test
+    fun dismiss_pauses_entries_already_taken_from_the_buffer() {
+        runSuspend {
+            val gate = CompletableDeferred<Unit>()
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val shelf = BlockingShelf(gate, firstWriteStarted)
+            val scribe = scribeWithScrollShelves(shelf, startProcessing = false)
+
+            val entries = List(3) { scribe.newScroll(id = "$it").seal(scribe) }
+            scribe.hire()
+            firstWriteStarted.await()
+            scribe.dismiss()
+            gate.complete(Unit)
+            shelf.awaitEvents(1)
+            delay(50.milliseconds)
+            assertEquals(entries.take(1), shelf.events)
+
+            scribe.hire()
+            shelf.awaitEvents(2)
+            scribe.retire()
+            assertEquals(entries, shelf.events)
+        }
+    }
+
+    @Test
     fun processor_survives_idle_gap_between_sends() {
         runSuspend {
             val shelf = RecordingShelf()
